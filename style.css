@@ -1,0 +1,1124 @@
+.server-tree {
+    display: flex;
+    flex-direction: column;
+
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 auto;
+    min-height: 0; /* allow flex child to shrink so overflow-y can scroll */
+
+    height: 100%;
+    max-height: 100%;
+    box-sizing: border-box;
+    padding: 4px 6px 4px 0;
+
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+/* .server-tree is now the only scroller under the pin layout — give its
+   native scrollbar Discord's dark thin styling and remove the arrow
+   buttons entirely. */
+.server-tree::-webkit-scrollbar {
+    width: 8px;
+}
+
+.server-tree::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.server-tree::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 4px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+}
+
+.server-tree::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.24);
+    background-clip: padding-box;
+}
+
+.server-tree::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
+.server-tree::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+/* ---------------------------------------------------------------------------
+ * Toolbar
+ * --------------------------------------------------------------------------- */
+
+.server-tree-toolbar {
+    display: flex;
+    padding: 2px 0 6px 8px;
+}
+
+.server-tree-add-folder {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+
+    width: 100%;
+    min-width: 0;
+    padding: 7px 9px;
+
+    border: 0;
+    border-radius: 6px;
+
+    background: var(--background-secondary, #2b2d31);
+    color: var(--channel-icon, #80848e);
+
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+
+    transition:
+        background-color 80ms ease,
+        color 80ms ease;
+}
+
+.server-tree-add-folder:hover {
+    background: var(--background-modifier-hover, rgba(79, 84, 92, 0.16)) !important;
+    color: var(--interactive-hover, #dbdee1) !important;
+}
+
+.server-tree-add-folder > span:first-child {
+    flex: 0 0 auto;
+    font-size: 17px;
+    line-height: 13px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Rows (shared)
+ * --------------------------------------------------------------------------- */
+
+.server-tree-row {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+
+    width: 100%;
+    min-width: 0;
+    height: 40px;
+
+    padding-top: 0;
+    padding-bottom: 0;
+    padding-right: 4px;
+
+    overflow: hidden;
+    border: 0 !important;
+    border-radius: 6px;
+
+    background: transparent !important;
+    color: var(--interactive-normal, #b5bac1) !important;
+
+    cursor: pointer;
+    text-align: left;
+
+    /* Nothing inside a row may start a native HTML5 drag or text
+       selection — those suspend the pointer event stream our custom
+       drag relies on. */
+    -webkit-user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
+
+    transition:
+        background-color 80ms ease,
+        color 80ms ease;
+}
+
+/* Force button reset so Discord / UA styles don't kill hover */
+.server-tree-row.server-tree-guild-row {
+    appearance: none;
+    -webkit-appearance: none;
+    font: inherit;
+}
+
+/* Hover – both background and text. .server-tree-menu-open keeps the
+   same highlight while our folder context menu is up (Discord's click
+   trap steals :hover); it drops on close and :hover takes over again
+   if the pointer is still on the row. */
+.server-tree-row:hover,
+.server-tree-row.server-tree-menu-open {
+    background: var(--background-modifier-hover, rgba(79, 84, 92, 0.16)) !important;
+    color: var(--interactive-hover, #dbdee1) !important;
+}
+
+.server-tree-row:hover .server-tree-name,
+.server-tree-row.server-tree-menu-open .server-tree-name {
+    color: var(--interactive-hover, #dbdee1) !important;
+}
+
+/* Selected / active guild */
+.server-tree-row.server-tree-selected,
+.server-tree-row.server-tree-selected:hover {
+    background: var(--background-modifier-selected, rgba(79, 84, 92, 0.24)) !important;
+    color: var(--interactive-active, #fff) !important;
+}
+
+/* Discord's "new messages" dot — a small disc pinned to the left edge,
+   half-clipped by the row's overflow:hidden so it reads as a half
+   circle, like Discord's own indicator. */
+.server-tree-unread-dot {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translate(-50%, -50%);
+
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+
+    background: #fff;
+
+    pointer-events: none;
+}
+
+.server-tree-row.server-tree-selected .server-tree-name,
+.server-tree-row.server-tree-selected:hover .server-tree-name {
+    color: var(--interactive-active, #fff) !important;
+    font-weight: 600;
+}
+
+/* Dragging source */
+.server-tree-row.server-tree-dragging {
+    opacity: 0.45;
+}
+
+/* Pointer-driven drag in progress — grabbing cursor, no text selection */
+body.server-tree-pdragging {
+    cursor: grabbing !important;
+    user-select: none !important;
+}
+
+/* Folder rename input still needs editable text selection */
+.server-tree-folder-input {
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+.server-tree-row img {
+    -webkit-user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+
+/* Drop indicators */
+.server-tree-row.server-tree-drop-before {
+    box-shadow: inset 0 2px 0 0 var(--brand-experiment, #5865f2) !important;
+}
+
+.server-tree-row.server-tree-drop-after {
+    box-shadow: inset 0 -2px 0 0 var(--brand-experiment, #5865f2) !important;
+}
+
+.server-tree-row.server-tree-drop-inside {
+    background: var(--background-modifier-hover, rgba(79, 84, 92, 0.16)) !important;
+    outline: 1px solid var(--brand-experiment, #5865f2);
+    outline-offset: -1px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Folders
+ * --------------------------------------------------------------------------- */
+
+.server-tree-tree-toggle,
+.server-tree-tree-slot {
+    flex: 0 0 20px;
+    width: 20px;
+    height: 100%;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    color: inherit;
+}
+
+.server-tree-chevron {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 14px;
+    color: var(--text-muted, #949ba4);
+    font-size: 9px;
+    text-align: center;
+}
+
+.server-tree-folder-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    flex: 0 0 20px;
+    width: 20px;
+    margin-right: 4px;
+
+    font-size: 14px;
+    text-align: center;
+}
+
+.server-tree-folder-input {
+    min-width: 0;
+    flex: 1 1 auto;
+    height: 24px;
+
+    margin-right: 4px;
+    padding: 2px 6px;
+
+    border: 1px solid var(--input-border, var(--background-tertiary, #1e1f22));
+    border-radius: 4px;
+    outline: none;
+
+    background: var(--input-background, var(--background-tertiary, #1e1f22));
+    color: var(--text-default, var(--text-normal, #dbdee1));
+
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.server-tree-children {
+    min-width: 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Tree guide lines (WinForms-style connectors)
+ *
+ * Each .server-tree-children container carries a --st-guide-x var: the
+ * trunk's x position, set from JS as the midpoint of the indent gap minus
+ * 1px so it sits just left of the parent folder's chevron. Every
+ * row carries --st-pad (its own paddingLeft) so the stub reaches the
+ * row's left edge even when text mode shrinks guild indents. Root-level
+ * nodes get no lines — each root folder contains only its own subtree's.
+ * --------------------------------------------------------------------------- */
+
+.server-tree-folder {
+    position: relative;
+}
+
+/* Vertical trunk — folder nodes only. It runs alongside each folder
+   sibling's full height (including expanded descendants), continues
+   through guild rows that sit between two folders so the line stays
+   unbroken, but never reaches servers above the first or below the last
+   folder. */
+.server-tree-children > * {
+    position: relative;
+}
+
+.server-tree-children > .server-tree-folder::after,
+.server-tree-children > .server-tree-folder ~ .server-tree-guild-row:has(~ .server-tree-folder)::after {
+    content: "";
+    position: absolute;
+    left: var(--st-guide-x, 20px);
+    top: 0;
+    bottom: 0;
+    width: 1px;
+
+    background: var(--channel-icon, #80848e);
+    pointer-events: none;
+}
+
+/* Last folder sibling: trunk stops at its connector (the row's
+   mid-height) instead of running on to trailing server nodes. */
+.server-tree-children > .server-tree-folder:not(:has(~ .server-tree-folder))::after {
+    /* Stop at the folder row's mid-height — --st-folder-row-h tracks the
+       rowHeight spacing metric so the trunk stays glued to the stub. */
+    bottom: auto;
+    height: calc(var(--st-folder-row-h, 32px) / 2);
+}
+
+/* Horizontal stub — folder rows only, trunk to the row's left edge,
+   extended --st-stub-over px into the chevron zone so it reaches the
+   expand/fold glyph instead of stopping at the toggle's left edge. */
+.server-tree-children .server-tree-folder-row::before {
+    content: "";
+    position: absolute;
+    left: var(--st-guide-x, 20px);
+    top: 50%;
+    width: max(
+        0px,
+        calc(
+            var(--st-pad, 12px) - var(--st-guide-x, 20px) +
+                var(--st-stub-over, 9px)
+        )
+    );
+    height: 1px;
+
+    background: var(--channel-icon, #80848e);
+    transform: translateY(-0.5px);
+    pointer-events: none;
+}
+
+/* Setting off */
+.server-tree-no-lines .server-tree-children > *::after,
+.server-tree-no-lines .server-tree-children .server-tree-folder-row::before {
+    content: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Guilds
+ * --------------------------------------------------------------------------- */
+
+.server-tree-root {
+    min-width: 0;
+    width: 100%;
+}
+
+.server-tree-guild-row {
+    height: 34px;
+    font-size: 14px;
+}
+
+.server-tree-guild-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    margin-right: 8px;
+
+    /* visible so the mention dot can sit outside the circle */
+    overflow: visible;
+    border-radius: 50%;
+
+    background: var(--background-secondary, #2b2d31);
+    color: var(--header-primary, #f2f3f5);
+
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* Clip only the image/letter, not the badge */
+.server-tree-guild-icon img,
+.server-tree-guild-icon > span:not(.server-tree-mention-badge) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 50%;
+    overflow: hidden;
+}
+
+/* The fallback letter fills the whole icon box — center the glyph. */
+.server-tree-guild-icon > span:not(.server-tree-mention-badge) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Text mode (compactMode on): single spacer whose width comes from the
+   serverGap metric. The mention badge anchors to its right edge — the
+   same spot it occupied on the icon's bottom-right corner. */
+.server-tree-server-gap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+
+    flex: 0 0 auto;
+    height: 28px;
+}
+
+/* In text mode the badge can't anchor to a (nonexistent) icon, so it
+   renders as a normal flex item vertically centered on the text, with
+   an 8px margin reproducing the icon-to-text gap. */
+.server-tree-mention-badge.server-tree-mention-badge-text {
+    position: static;
+
+    flex: 0 0 auto;
+    margin-right: 8px;
+}
+
+.server-tree-name {
+    display: block;
+    min-width: 0;
+    flex: 1 1 0;
+
+    overflow: hidden;
+
+    color: inherit !important;
+
+    font-size: 14px;
+    line-height: 20px;
+
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    transition: color 80ms ease;
+}
+
+/* Match Discord's channel-list text — body-md semibold (16px/600),
+   muted channel color by default and brightened to white while the
+   row has unread content, like Discord does for channels with new
+   messages. Scoped to tree rows because .server-tree-name is also
+   reused in DM row content. */
+.server-tree-row .server-tree-name {
+    color: var(--channel-icon, #80848e) !important;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+}
+
+.server-tree-row:has(.server-tree-unread-dot) .server-tree-name,
+.server-tree-row:has(.server-tree-mention-badge) .server-tree-name {
+    color: var(--header-primary, #fff) !important;
+}
+
+/* Folders are the category analog — Discord renders those as compact
+   14px medium headers in the muted channel color. */
+.server-tree-folder-row {
+    height: 32px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+
+
+/* ---------------------------------------------------------------------------
+ * Inner resize handle
+ * --------------------------------------------------------------------------- */
+
+.server-tree-resize-handle {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--server-tree-width, 280px) - 3px);
+    width: 6px;
+
+    cursor: ew-resize;
+    z-index: 10001;
+    pointer-events: auto;
+}
+
+.server-tree-resize-handle::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 2.5px;
+    width: 1px;
+
+    background: transparent;
+    transition: background-color 100ms ease;
+}
+
+.server-tree-resize-handle:hover::after {
+    background: var(--brand-experiment, #5865f2);
+}
+
+/* ---------------------------------------------------------------------------
+ * Outer resize handle
+ * --------------------------------------------------------------------------- */
+
+.server-tree-outer-resize-handle {
+    position: fixed !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    left: calc(var(--server-tree-sidebar-width, 520px) - 4px) !important;
+    width: 8px !important;
+
+    z-index: 2147483647 !important;
+    pointer-events: auto !important;
+    cursor: ew-resize !important;
+}
+
+.server-tree-outer-resize-handle::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3.5px;
+    width: 1px;
+
+    background: transparent;
+    transition: background-color 100ms ease;
+}
+
+.server-tree-outer-resize-handle:hover::after {
+    background: var(--brand-experiment, #5865f2);
+}
+
+/* While a Discord context menu is open, the handles must let pointer
+   events through so submenus can overlap them without losing hover.
+   The !important is required — the handles' own rules use it too. */
+.server-tree-resize-handle.server-tree-menu-open,
+.server-tree-outer-resize-handle.server-tree-menu-open {
+    pointer-events: none !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * Disable Discord's own resizer
+ * --------------------------------------------------------------------------- */
+
+[class*="sidebarResizeHandle"],
+[class*="ResizeHandle"] {
+    pointer-events: none !important;
+    opacity: 0 !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * Pin layout — pure CSS :has(), no classes written to Discord elements.
+ *
+ * Verified structure:
+ *   NAV.guilds > treeview[data-list-id="guildsnav"] > scroller
+ *     > stack > .server-tree-wrapper > .server-tree   (only scroller)
+ *     > …Discord nav items (DM rail, guild list, add/discover)
+ *
+ * .server-tree's own overflow-y:auto is the only scroller; Discord's
+ * scroller is pinned to overflow:hidden via flex column. The scroller
+ * selector is the element inside the treeview that contains our tree —
+ * `nav > div > *` is a structural fallback if the data attribute moves.
+ * --------------------------------------------------------------------------- */
+
+[data-list-id="guildsnav"] > *:has(.server-tree),
+nav > div > *:has(.server-tree) {
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+
+    /* Discord reserves ~28px of bottom padding on its navbar scroller
+       (room for the old bottom-pinned buttons). Under the pin layout
+       that space is dead — reclaim it so the tree reaches the bottom. */
+    padding-bottom: 0 !important;
+    margin-bottom: 0 !important;
+}
+
+/* The guildsnav treeview itself — same dead-space reclaim. */
+[data-list-id="guildsnav"] {
+    padding-bottom: 0 !important;
+    margin-bottom: 0 !important;
+}
+
+/* Every element between the scroller and our wrapper must pass the
+   bounded height down so .server-tree's overflow-y:auto engages. */
+[data-list-id="guildsnav"] > *:has(.server-tree) *:has(.server-tree-wrapper),
+nav > div > *:has(.server-tree) *:has(.server-tree-wrapper) {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    padding-bottom: 0 !important;
+    margin-bottom: 0 !important;
+}
+
+[data-list-id="guildsnav"] > *:has(.server-tree) .server-tree-wrapper,
+nav > div > *:has(.server-tree) .server-tree-wrapper {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    padding-bottom: 0 !important;
+    margin-bottom: 0 !important;
+}
+
+.server-tree-pin-hide {
+    display: none !important;
+}
+
+/* Patched Add/Discover rows: replaced by the clones inside .server-tree. */
+[data-list-id="guildsnav"] > *:has(.server-tree) .server-tree-rail-btn,
+nav > div > *:has(.server-tree) .server-tree-rail-btn {
+    display: none !important;
+}
+
+/* The DM rail may shrink below its content height; the list itself then
+   scrolls internally so no unread DM is ever unreachable. */
+#guild-list-unread-dms,
+[data-list-id="guildsnav"] > *:has(.server-tree) *:has(#guild-list-unread-dms),
+nav > div > *:has(.server-tree) *:has(#guild-list-unread-dms) {
+    flex: 0 0 auto !important;
+    min-height: 0 !important;
+}
+
+#guild-list-unread-dms {
+    overflow-y: auto;
+}
+
+/* Cloned Add/Discover buttons — only visible while the pin layout's
+   scroller structure exists (i.e. our tree is mounted in the
+   guildsnav). Otherwise Discord's natives show. The container's left
+   padding is 0 (items carry their own inset), so match the DM button's
+   8px side margins here. */
+.server-tree-rail-clones {
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 0 4px 8px;
+}
+
+[data-list-id="guildsnav"] > *:has(.server-tree) .server-tree-rail-clones,
+nav > div > *:has(.server-tree) .server-tree-rail-clones {
+    display: flex;
+}
+
+.server-tree-rail-clone {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 100%;
+    height: 40px;
+    padding: 0;
+    margin: 0;
+
+    border: 0;
+    border-radius: 6px;
+
+    background: var(--background-secondary-alt, #1e1f22);
+    color: var(--interactive-normal, #b5bac1);
+
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+}
+
+.server-tree-rail-clone:hover {
+    background: var(--background-modifier-hover, rgba(79, 84, 92, 0.16)) !important;
+    color: var(--interactive-hover, #dbdee1) !important;
+}
+
+.server-tree-rail-clone svg {
+    width: 24px;
+    height: 24px;
+}
+
+/* Extra breathing room below "Add a Server" before "Discover". */
+.server-tree-rail-clones > :first-child {
+    margin-bottom: 6px;
+}
+
+/* Discord-style hover tooltip for the cloned buttons (their real
+   Discord tooltip can't fire while the native rows are hidden). */
+.server-tree-rail-tooltip {
+    position: fixed;
+    transform: translateY(-50%);
+    z-index: 1000;
+
+    padding: 8px 12px;
+    border-radius: 8px;
+
+    background: var(--background-floating, #111214);
+    color: var(--text-normal, #fff);
+
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.24);
+    pointer-events: none;
+}
+
+.server-tree-rail-tooltip::after {
+    content: "";
+    position: absolute;
+    left: -4px;
+    top: 50%;
+    transform: translateY(-50%);
+
+    border: 5px solid transparent;
+    border-right-color: var(--background-floating, #111214);
+    border-left: 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Wrapper (for absolute-positioned New bars)
+ * --------------------------------------------------------------------------- */
+
+.server-tree-wrapper {
+    position: relative !important;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-height: 100%;
+    width: var(--server-tree-width, 280px) !important;
+    min-width: var(--server-tree-width, 280px) !important;
+    max-width: var(--server-tree-width, 280px) !important;
+    /* Do not use overflow:hidden here in a way that collapses children —
+       the scroller handles overflow. Clip only for absolute New bars. */
+    overflow: hidden;
+}
+
+/* ---------------------------------------------------------------------------
+ * Mention badges
+ * --------------------------------------------------------------------------- */
+
+.server-tree-guild-icon,
+.server-tree-folder-icon {
+    position: relative;
+    overflow: visible;
+}
+
+.server-tree-mention-badge {
+    position: absolute;
+    bottom: -1px;
+    right: -1px;
+
+    /* Fixed circle */
+    width: 12px;
+    height: 12px;
+    min-width: 12px;
+    box-sizing: border-box;
+
+    /* Right padding shrinks the flex content box so the centered
+       count sits ~1px left of the circle's optical center. */
+    padding: 0 2px 0 0;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    border-radius: 50%;
+    background: var(--status-danger, #f23f43);
+
+    /* Outline/ring around the red circle only */
+    box-shadow: 0 0 0 2px var(--background-secondary, #2b2d31);
+    border: 0;
+
+    /* White number; allowed to overflow the circle */
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    text-align: center;
+    white-space: nowrap;
+    overflow: visible;
+
+    pointer-events: none;
+    z-index: 2;
+}
+
+.server-tree-folder-icon .server-tree-mention-badge {
+    bottom: -2px;
+    right: -3px;
+    width: 11px;
+    height: 11px;
+    min-width: 11px;
+    font-size: 8px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Unread "New" bars
+ *
+ * These are rendered through a portal into document.body and are positioned
+ * fixed by the React component. They therefore do not move when Discord's
+ * server-list scroll container moves.
+ * --------------------------------------------------------------------------- */
+
+.server-tree-unread-bar {
+    position: fixed !important;
+
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+
+    height: 24px !important;
+    padding: 0 8px;
+    margin: 0;
+    box-sizing: border-box !important;
+
+    border: 0 !important;
+    border-radius: 12px;
+
+    background: var(--status-danger, #f23f43) !important;
+    color: #fff !important;
+
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+
+    /* Above in-app content, below Discord's layerContainer overlays
+       (popouts, modals, context menus). --server-tree-overlay-z is set
+       by components.tsx to (Discord's layer z-index − 1) at runtime;
+       1001 is the fallback if it can't be resolved. */
+    z-index: var(--server-tree-overlay-z, 1001px) !important;
+
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    transition: background-color 80ms ease;
+
+    pointer-events: auto !important;
+}
+
+.server-tree-unread-bar:hover {
+    background: color-mix(in srgb, var(--status-danger, #f23f43) 85%, black) !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * Hide Discord's native unread-mentions bars (wrong for our tree)
+ * Do NOT use broad substring matches that could hit .server-tree-unread-bar
+ * --------------------------------------------------------------------------- */
+
+[class*="unreadMentionsBar_"],
+[class*="unreadMentionsIndicator"],
+[class*="unreadMentionsFixedFooter"],
+[class*="unreadMentionsBar-"] {
+    display: none !important;
+    pointer-events: none !important;
+    opacity: 0 !important;
+    height: 0 !important;
+    max-height: 0 !important;
+    overflow: hidden !important;
+}
+
+
+
+/* ---------------------------------------------------------------------------
+ * Discord DM rail — home button + unread DM items
+ *
+ * Discord renders these as a vertical icon rail. The guildbar patches
+ * render our own icon+name row markup instead of Discord's 40px blob
+ * buttons; these rules make the rows full-width and match
+ * .server-tree-row metrics.
+ * --------------------------------------------------------------------------- */
+
+#guild-list-unread-dms {
+    width: 100% !important;
+    gap: 2px !important;
+    padding: 0 !important;
+}
+
+#guild-list-unread-dms > div {
+    width: 100% !important;
+    height: 40px !important;
+}
+
+/* The row box Discord renders inside each item */
+#guild-list-unread-dms > div > div {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 100%;
+}
+
+/* The guildbar patches stretch Discord's rail rows to the full
+   treeview width — tag the still-narrow ancestors. */
+.server-tree-native-wide {
+    width: 100% !important;
+}
+
+/* Native home button ("Direct Messages"): the guildbar patch renders our
+   wide .server-tree-home-btn row and keeps Discord's original button
+   mounted invisibly inside .server-tree-home-ghost — do NOT try to restyle
+   the native button itself. Experiments showed the fancy-list renders it
+   inside svg > foreignObject whose viewBox pins content to 48 user
+   units; every stretch approach (CSS width, viewBox rewrite,
+   preserveAspectRatio, foreignObject attrs) either clipped or distorted
+   the content. See PATCHMAP.txt. */
+
+/* While hovering DM items, hide Discord's tooltip bubbles — the name
+   is already visible in the row. Pure :has() — no JS hover tracking.
+   The home button keeps its tooltip (U.A renders outside the row). */
+html:has(.server-tree-dm-row:not(.server-tree-home-btn):hover) [role="tooltip"],
+html:has(.server-tree-dm-row:not(.server-tree-home-btn):hover) [class*="tooltip"],
+html:has(.server-tree-dm-row:not(.server-tree-home-btn):hover) [class*="Tooltip"] {
+    display: none !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * Native DM rail rows (rendered by the guildbar patch)
+ *
+ * The patch replaces Discord's circular DM button with this wide row markup
+ * directly — real React onClick/onContextMenu and treeitem a11y props.
+ * --------------------------------------------------------------------------- */
+
+.server-tree-dm-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    width: 100%;
+    height: 100%;
+    min-height: 40px;
+    padding: 0 8px;
+    box-sizing: border-box;
+    border-radius: 6px;
+
+    color: var(--interactive-normal, #b5bac1);
+    cursor: pointer;
+    position: relative;
+}
+
+.server-tree-dm-row:hover {
+    background: var(--background-modifier-hover, rgba(79, 84, 92, 0.16)) !important;
+    color: var(--interactive-hover, #dbdee1) !important;
+}
+
+.server-tree-dm-row:hover .server-tree-dm-name {
+    color: var(--interactive-hover, #dbdee1) !important;
+}
+
+.server-tree-dm-row.server-tree-dm-selected,
+.server-tree-dm-row[aria-selected="true"] {
+    background: var(--background-modifier-selected, rgba(79, 84, 92, 0.24));
+    color: var(--interactive-active, #fff);
+}
+
+.server-tree-dm-row:focus-visible {
+    outline: 2px solid var(--brand-experiment, #5865f2);
+    outline-offset: -2px;
+}
+
+.server-tree-dm-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    flex: none;
+}
+
+.server-tree-dm-name {
+    flex: 1 1 auto;
+    min-width: 0;
+
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    font-size: 14px;
+    font-weight: 500;
+}
+
+/* Mention-count badge — Discord's own badge element (e_.wN) inside our
+   positioning wrapper, pinned to the row's right edge. */
+.server-tree-dm-badge {
+    flex: none;
+    margin-left: auto;
+    position: relative;
+    display: flex;
+    align-items: center;
+
+    /* The count inside Discord's own badge element reads ~1px right —
+       nudge the whole badge left to match the tree badges. */
+    transform: translateX(-1px);
+}
+
+/* Plain unread (no mentions): small white dot at the row's right edge. */
+.server-tree-dm-unread {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: #fff;
+}
+
+/* ---------------------------------------------------------------------------
+ * Wide rail buttons — Add Server / Discover.
+ *
+ * The guildbar patch (patches.ts) renders these as .server-tree-dm-row
+ * elements natively inside Discord's list, replacing the SVG-blob circle
+ * buttons. Icon-only buttons center their glyph.
+ * --------------------------------------------------------------------------- */
+
+.server-tree-rail-btn {
+    justify-content: center;
+}
+
+.server-tree-rail-btn-icon {
+    width: 24px;
+    height: 24px;
+    flex: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Home button ("Direct Messages") — rendered by the nB patch as a wide
+ * DM-style row. Discord's original tree stays mounted inside
+ * .server-tree-home-ghost so its React handlers remain invocable.
+ * --------------------------------------------------------------------------- */
+
+/* ---------------------------------------------------------------------------
+ * Sidebar width pins — static rules keyed on our own --server-tree-* vars
+ * (set inline on <body> by widths.tsx — NOT <html>, which Discord
+ * periodically wipes via setAttribute). Discord writes the --custom-*
+ * vars as inline styles on <body> and resets them on window restore;
+ * !important beats inline writes outright. widths.tsx also keeps inline
+ * writes on <body> because Discord's own JS reads those values.
+ * --------------------------------------------------------------------------- */
+
+body {
+    --custom-guild-list-width: var(--server-tree-width, 280px) !important;
+    --custom-guild-sidebar-width: var(--server-tree-sidebar-width, 520px) !important;
+    --custom-app-sidebar-target-width: var(--server-tree-sidebar-width, 520px) !important;
+}
+
+/* Resize handles set this on <body> while dragging (replaces inline
+   cursor/userSelect writes). cursor/user-select inherit to children. */
+body.server-tree-resizing {
+    cursor: ew-resize !important;
+    user-select: none !important;
+}
+
+.server-tree-home-row {
+    position: relative;
+}
+
+.server-tree-home-btn {
+    /* .server-tree-dm-row is width:100% for fancy-list items; here the
+       row sits in a plain wrapper, so auto width + margins gives the
+       8px left inset and 8px top gap. No right margin — the rail
+       already leaves a gap there. */
+    width: auto !important;
+    margin: 8px 0 0 8px !important;
+
+    /* Primary-control colors (same tokens as Discord's own buttons) so
+       the row tracks Discord's theme. States: default / hover /
+       active (clicked) / selected keeps the brand background. */
+    background: var(--control-primary-background-default, #5865f2) !important;
+    color: var(--control-primary-text-default, #fff) !important;
+}
+
+.server-tree-home-btn:hover {
+    background: var(--control-primary-background-hover, #4752c4) !important;
+    color: var(--control-primary-text-hover, #fff) !important;
+}
+
+.server-tree-home-btn:hover .server-tree-dm-name {
+    color: var(--control-primary-text-hover, #fff) !important;
+}
+
+.server-tree-home-btn:active {
+    background: var(--control-primary-background-active, #3c45a5) !important;
+    color: var(--control-primary-text-active, #fff) !important;
+}
+
+.server-tree-home-btn.server-tree-dm-selected,
+.server-tree-home-btn[aria-selected="true"] {
+    background: var(--control-primary-background-default, #5865f2) !important;
+    color: var(--control-primary-text-default, #fff) !important;
+}
+
+.server-tree-home-icon {
+    flex: none;
+    display: flex;
+    align-items: center;
+}
+
+.server-tree-home-icon svg {
+    width: 24px;
+    height: 24px;
+}
+
+.server-tree-home-ghost {
+    position: absolute;
+    inset: 0;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}

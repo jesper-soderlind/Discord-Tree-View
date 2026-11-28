@@ -1,0 +1,116 @@
+TODO — Server Tree View status & remaining work
+=================================================================
+Context: ASSESSMENT.txt has the rule-by-rule audit. RULES.txt has
+the 11 submission rules. Rule 3 = "No raw DOM manipulation — always
+use proper patches and React."
+
+CURRENT ARCHITECTURE (2026-11-28)
+-----------------------------------------------------------------
+All Discord-code integration is now webpack PATCHES (patches.ts,
+4 patches, verified by window.serverTreePatchCheck()):
+
+  patch[0] hideNativeGuildNode — guildsnav module; wraps native
+      guild/folder rows in display:none (they stay mounted for
+      a11y/context menus).
+  patch[1] tK DM rows — guildbar module; Discord's circular DM
+      avatar button → our .server-tree-dm-row markup (real React
+      handlers, treeitem a11y).
+  patch[2] G fancy-list row — add/discover buttons →
+      .server-tree-dm-row.server-tree-rail-btn + data-server-tree-rail
+      attr (used by RailCloneButton for icon cloning).
+  patch[3] nB home button — wraps Discord's ENTIRE original tree in
+      .server-tree-home-ghost (invisible, handlers alive) and renders
+      our wide .server-tree-home-btn row. Click invokes the ghost's
+      real React onClick via $self.activateServerTreeHome (navigation
+      + 15-click easter egg preserved); U.A supplies the real tooltip.
+      NOTE: ServerListAPI rewrites nB's return to
+      `return[...].concat(renderAll(...))` — the match targets the
+      jsx ELEMENT, not the return prefix, so it works in both forms.
+
+DOM-escape hatches that REMAIN (documented gray areas):
+  - discordDom.tsx: [data-list-id='guildsnav'] scope query,
+    [data-list-item-id] hidden-row lookup, __reactProps$ handler
+    reads (invokeDiscordProp — calls Discord's REAL React props,
+    no synthetic DOM events).
+  - dmrail.ts: MutationObserver on <nav> re-applying
+    server-tree-native-wide / server-tree-pin-hide classes to
+    Discord's fancy-list wrappers (Discord shrink-wraps patched
+    rows to 40px; React wipes classes on re-render so they must be
+    re-tagged). classList writes on DISCORD elements — the last
+    real rule-3 violation besides widths.tsx.
+  - components.tsx: [class*="layerContainer_"] querySelectorAll +
+    --server-tree-overlay-z write on <body> — UnreadMentionsBars derive
+    z-index from Discord's top layer tier so popouts/modals paint over
+    them (replaced an earlier modal-detection MutationObserver; Discord
+    exposes no store for layer state — accepted gray area).
+  - widths.tsx: inline --custom-* + --server-tree-* writes on <body>
+    (Discord's JS reads the --custom-* ones; --server-tree-* MUST stay
+    on <body> — Discord wipes <html>'s whole style attribute, which was
+    the minimize/focus jump root cause). rAF poll + focus/resize
+    burst re-assert (styleObserver removed 2026-11-28 — redundant,
+    see WIDTH-RESTORE-NOTES.txt). Widths persist via @api/DataStore.
+    Debug monitor: window.serverTreeWidthDebugInstall() /
+    serverTreeWidthDebug() (gated on serverTreeDebug).
+
+DONE THIS SESSION (audit/cleanup pass)
+-----------------------------------------------------------------
+[x] widths.tsx: <style> injection DELETED — the three --custom-*
+    !important pins moved to style.css as static rules keyed on
+    var(--server-tree-*). body.style.cursor/userSelect drag writes
+    → body.server-tree-resizing class + CSS.
+[x] dmrail.ts: DM-tooltip suppression mouseover listener +
+    server-tree-dm-hover class DELETED → pure CSS
+    html:has(.server-tree-dm-row:not(.server-tree-home-btn):hover).
+    Observer narrowed document.body → <nav>, characterData dropped.
+    logVisibleTooltipOnce gated behind isDebugEnabled.
+[x] components.tsx RailCloneButton: clones icon from OUR patched
+    row via [data-server-tree-rail] (patch[2] emits the attr)
+    instead of Discord's [data-list-item-id] contract.
+[x] index.tsx: onDmRailHover listener/import removed.
+[x] 2026-11-28 audit refresh: ungated console.log cleanup —
+    components.tsx lastBarDiag block deleted (was logging every
+    500ms), discordDom.tsx right-click logs removed, state.ts
+    load diagnostics + treeStats deleted, index.tsx load log gated
+    behind isDebugEnabled. Docs (this file + ASSESSMENT.txt)
+    resynced to current architecture.
+
+STILL OPEN
+-----------------------------------------------------------------
+[~] widths.tsx guards — INVESTIGATED 2026-11-28, rAF guard is the
+    ceiling. Discord webpack JS only manages
+    --custom-guild-sidebar-width (channel sidebar; Nu() in module
+    253127 writes it on resize/layout-effect, 2 layout components
+    read it). --custom-guild-list-width and
+    --custom-app-sidebar-target-width have ZERO JS writers/readers
+    in webpack — they are stylesheet/preload territory, unpatchable.
+    Current defense: rAF pre-paint poll (bodyWidthsDiffer →
+    applySidebarWidths) + focus/visibility/resize burst.
+    styleObserver removed 2026-11-28 — Discord's only writer targets
+    <body>, which the poll covers; the observer only added coverage
+    for a speculative nested-carrier case plus per-mutation cost on
+    the whole #app-mount subtree.
+[ ] dmrail.ts classList writes on Discord wrappers — could become
+    a managed stylesheet IF the wrapper chain classes are stable
+    enough to target via :has()/.server-tree-rail-btn ancestors;
+    CSS can't express "stop at first branching ancestor" so this
+    likely stays JS. Re-evaluate if Discord changes fancy-list.
+[x] components.tsx modal observer — RESOLVED differently: the bars now
+    sit one z-index below Discord's layerContainer tier via
+    --server-tree-overlay-z, so modals paint over them without any
+    modal-state detection.
+[ ] discordDom.tsx __reactProps$ reads — gray area by design
+    (calls real React handlers); alternative is finding Discord's
+    context-menu component via webpack (attempt failed earlier).
+[x] Final smoke test — PASSED 2026-11-28: patchcheck all OK; home
+    row, DM rows, add/discover clones, pin layout, resize handles
+    (incl. minimize/restore after styleObserver removal), modal
+    overlap, drag-drop, context menus, compact mode, tree lines,
+    folder unread inheritance, reset tree data — all verified.
+
+BUILD & VERIFY
+-----------------------------------------------------------------
+  cd Equicord && pnpm build --dev && pnpm testTsc
+  Copy changed files serverTree2/ → Equicord/src/userplugins/serverTree/
+  Manual: window.serverTreePatchCheck() → all OK; verify home row,
+  DM rows, add/discover clones, pin layout, resize handles, modal
+  overlap, drag-drop, context menus.

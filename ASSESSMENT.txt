@@ -1,0 +1,279 @@
+Equicord Submission Rules — Code Assessment
+Plugin: Server Tree View (serverTree2)
+Assessed against the 11 rules in RULES.txt (docs.equicord.org/plugins/submission)
+Rule 3 interpretation verified against Vencord's own styleguide
+(github.com/Vendicated/Vencord .gemini/styleguide.md) and Equicord's .rules:
+
+  "No raw DOM manipulation / MutationObserver. Always use patches and
+   React." — document.querySelector(...) → "Use webpack patches — DOM
+   manipulation forbidden."
+
+  Corollary rules found in Equicord's .rules:
+   - Discord mangled classes must come from findCssClassesLazy — never
+     hardcode class names, including [class*="..."] attribute selectors.
+   - Components via findComponentByCodeLazy / findByPropsLazy (stores OK).
+   - classNameFactory from @utils/css for own classes.
+   - Context menus via ContextMenuApi.openContextMenu (in
+     @webpack/common/menu.ts, used by official plugins).
+
+Date: 2026-11-27
+UPDATE 2026-11-28: the dmrail.ts rewrite LANDED — all Discord-code
+integration is now webpack patches (patches.ts, 4 patches). See
+TODO.txt "CURRENT ARCHITECTURE" for the live state. The per-file
+sections below are the ORIGINAL assessment; statuses have moved.
+UPDATE 2026-11-28 (audit refresh): per-file line counts and DOM details
+are point-in-time snapshots — the codebase has since gained guide
+lines, spacing metrics, compact mode, and folder context menus. The
+VIOLATION INVENTORY and VERDICT below reflect current reality; trust
+them over the per-file narratives where they disagree.
+
+=====================================================================
+SUMMARY
+=====================================================================
+
+Rules 1, 2, 4, 5, 6, 7, 8, 9, 10, 11: PASS across the entire codebase.
+No slash commands, no text replacement, the plugin is functional (not
+cosmetic-only), no audio/selfbot/API-key surface, no third-party bots,
+no network calls, zero new dependencies.
+
+Rule 3 (updated 2026-11-28): the LARGE violation (dmrail.ts DOM
+restyle) is RESOLVED via component patches. Remaining flags are all
+documented gray areas — no synthetic DOM events and no markup
+injection remain anywhere:
+
+  A) MutationObservers on Discord's DOM     — 1 remains:
+     dmrail.ts (<nav> scope, re-tags wrapper classes Discord's
+     fancy-list wipes). components.tsx modal detection was replaced
+     by a z-index derivation; widths.tsx styleObserver was removed
+     2026-11-28 as redundant (rAF poll covers <body>, Discord's only
+     writer target).
+  B) Hardcoded Discord DOM identifiers       — [data-list-id],
+     [data-list-item-id], [class*="layerContainer_"] reads remain in
+     discordDom.tsx/dmrail.ts/components.tsx (reads only).
+  C) Synthetic DOM events on Discord nodes   — NONE remain.
+     All interaction goes through Discord's real React props
+     (invokeDiscordProp) or real React onClick in patches.
+  D) Markup injection into Discord's DOM     — NONE remain.
+     All Discord-visible markup is rendered by patches (React).
+  E) classList writes on Discord's elements  — dmrail.ts
+     server-tree-native-wide / server-tree-pin-hide on fancy-list
+     wrappers (justified: CSS can't express the bounded ancestor
+     walk; see TODO.txt).
+  F) Direct inline-style writes              — widths.tsx
+     --custom-*/--server-tree-* vars only
+     (Discord's own JS reads the inline values; documented).
+
+None of these are theoretically irreducible — each has an idiomatic
+Vencord/Equicord replacement (patches, webpack finders, React, CSS).
+They are irreducible only in effort: the DM-rail restyle in particular
+would need to become a component patch rather than a DOM restyler.
+
+=====================================================================
+PER-FILE ASSESSMENT
+=====================================================================
+
+---------------------------------------------------------------------
+index.tsx (163 lines) — plugin definition & lifecycle wiring
+---------------------------------------------------------------------
+R1–R2:   PASS.
+R3:      MINOR FLAG — handleContextMenuOpen/Close write
+         documentElement.classList directly ("server-tree-menu-open").
+         Could be a <style> rule keyed off a data-attribute set by a
+         patched component, or tolerated as trivial. stop() removes
+         inline style properties — borderline.
+R4–R11:  PASS. Symmetric subscribe/unsubscribe, proper stop() cleanup,
+         hideNativeGuildNode is a proper patch. @api/@utils/@webpack
+         imports only.
+
+---------------------------------------------------------------------
+types.ts (35 lines)
+---------------------------------------------------------------------
+All rules: PASS/N-A. Pure types + one constant.
+
+---------------------------------------------------------------------
+settings.ts (11 lines)
+---------------------------------------------------------------------
+All rules: PASS/N-A. definePluginSettings only.
+
+---------------------------------------------------------------------
+state.ts (~490 lines) — tree model, persistence, CRUD
+---------------------------------------------------------------------
+All rules: PASS. Pure data logic via @api/DataStore and
+@webpack/common stores. No DOM anywhere.
+
+---------------------------------------------------------------------
+unread.ts (~95 lines) — mention counts, unread-dot mirroring
+---------------------------------------------------------------------
+R3:      BORDERLINE — nativeGuildRowHasUnreadDot() and
+         getGuildMentionCount's DOM fallback query Discord's rendered
+         rows via [data-list-item-id] wrappers inside the guildsnav
+         scope ([data-list-id='guildsnav']). These are READS of
+         Discord's list internals using hardcoded data-attributes —
+         no mangled class names (good), but data-list-item-id is still
+         a Discord-internal DOM contract. Idiomatic alternative: read
+         the hidden rows' React props via fiber, or accept as a
+         documented gray area (many plugins read data-* attributes).
+R4–R11:  PASS.
+
+---------------------------------------------------------------------
+expand.ts (~82 lines)
+---------------------------------------------------------------------
+All rules: PASS/N-A. DataStore + change events only.
+
+---------------------------------------------------------------------
+widths.tsx (~285 lines) — width vars, resize handles, guards
+---------------------------------------------------------------------
+R3:      FLAG (F + observer) — applySidebarWidths() writes CSS vars
+         directly to documentElement.style and body.style; injects a
+         <style> element into <head>; startFocusGuards() runs a
+         MutationObserver on style attributes plus window listeners;
+         handles use ReactDOM.createPortal into document.body.
+         Idiomatic alternatives: set the vars from a patched sidebar
+         component's style prop or a managed stylesheet
+         (import "style.css?managed" + setStyleVars — @api/Styles exists
+         for exactly this); the style-attribute observer is the part
+         with no clean equivalent — it exists because Discord resets
+         the vars on window restore (WIDTH-RESTORE-NOTES.txt).
+R4–R11:  PASS.
+
+---------------------------------------------------------------------
+discordDom.ts (~150 lines) — DOM lookup, context-menu dispatch
+---------------------------------------------------------------------
+R3:      FLAG (B + C) — getGuildsNavScope() queries
+         [data-list-id='guildsnav']; findHiddenGuildRow() walks
+         [data-list-item-id] wrappers; dispatchContextMenu() creates
+         and dispatches a synthetic MouseEvent("contextmenu") on
+         Discord's hidden rows; openGuildContextMenu() exists solely to
+         replay context menus through the DOM.
+         Idiomatic replacement: ContextMenuApi.openContextMenu(event,
+         () => <GuildContextMenu .../>) with GuildContextMenu found via
+         findComponentByCodeLazy — this is what official plugins do and
+         it eliminates the synthetic event AND the hidden-row DOM hunt
+         (the menu opens from our React row's coordinates/target id,
+         not from Discord's hidden DOM node).
+R4–R11:  PASS.
+
+---------------------------------------------------------------------
+drag.ts (~400 lines) — pointer drag & drop
+---------------------------------------------------------------------
+R3:      BORDERLINE — dragState/DragStore/makeDragHandlers are proper
+         React+Flux. applyDropIndicator/clearDropIndicatorDom toggle
+         classes on row elements — but the rows are OUR React rows, so
+         this could be React state/props instead of classList calls.
+         The Discord-DOM-touching part is minimal (getTreeScroller for
+         bounds). Mostly fixable by moving indicator state into React.
+R4–R11:  PASS.
+
+---------------------------------------------------------------------
+scroll.ts (~400 lines) — scroll math & position restore
+---------------------------------------------------------------------
+R3:      MOSTLY PASS — queries are scoped to our own .server-tree
+         root (our class, fine). DOM reads (getBoundingClientRect,
+         scrollHeight) are reads, not manipulation. Writes are
+         scrollTop/scrollIntoView-style animation and snapshot/restore
+         across Discord navigation — imperative but arguably "layout
+         reads + scroll writes," the mildest form. findTreeScrollContainer
+         / getExternalTreeViewport walk Discord ancestors structurally
+         (no class names). Lowest-risk file under rule 3.
+R4–R11:  PASS.
+
+---------------------------------------------------------------------
+dmrail.ts (~550 lines) — DM rail restyle + pin layout
+---------------------------------------------------------------------
+R3:      *** FLAG — ALL SIX CATEGORIES *** —
+         (A) dmRailObserver MutationObserver on document.body
+             (childList+subtree+characterData) and pinClassObserver on
+             class attributes;
+         (B) #guild-list-unread-dms, [data-list-id='guildsnav'],
+             [data-list-item-id='guildsnav___home'], [role='treeitem'],
+             foreignObject traversal — hardcoded Discord DOM contracts;
+         (C) synthetic contextmenu dispatch on hidden rows;
+         (D) ensureDmContent() createElement/appendChild/insertBefore
+             injecting our markup INTO Discord's DM rows and icon boxes;
+         (E) classList add/remove for pin/hide-icon/home-pill classes on
+             Discord's scroller and rows;
+         (F) documentElement.classList toggles for hover state.
+         Idiomatic path: findComponentByCodeLazy the DM-list and
+         guildsnav components and patch/wrap them with React — our row
+         markup becomes a React component rendered inside Discord's
+         list, pin classes become className on a patched scroller,
+         context menus go through ContextMenuApi, and both observers
+         disappear. Substantial rework (~550 lines) but it is the
+         "correct" architecture and would also be more robust than the
+         observer-driven resync loop.
+R4–R11:  PASS.
+
+---------------------------------------------------------------------
+components.tsx (~735 lines) — all React components
+---------------------------------------------------------------------
+R3:      MOSTLY PASS — components are idiomatic React
+         (useStateFromStores, Flux stores, proper hooks). Flags:
+         ReactDOM.createPortal mounts UnreadMentionsBars and rail clones
+         into document.body/Discord containers (portals are a React API;
+         mounting outside the ServerListAPI tree is the gray area —
+         official plugins do use portals for popouts, so likely OK);
+         two spots query [data-list-item-id] + clone SVGs + dispatch
+         contextmenu events (lines ~591-625) — the clone-and-dispatch
+         pattern should move to ContextMenuApi like discordDom.ts;
+         a useEffect queries DOM for the scroll container (read-only).
+R4–R11:  PASS.
+
+---------------------------------------------------------------------
+style.css — all server-tree-* styles
+---------------------------------------------------------------------
+All rules: PASS. Only our own server-tree-* classes plus Discord CSS
+custom properties (--background-secondary, --channel-icon, etc.) —
+design tokens, not mangled class names. Exactly what rule 6 prescribes.
+
+=====================================================================
+VIOLATION INVENTORY (rule 3, updated 2026-11-28)
+=====================================================================
+
+1. discordDom.tsx — __reactProps$ handler invocation + data-*
+   lookups REMAIN (gray area): it calls Discord's REAL React props
+   (no synthetic events). Alternative (webpack-locate Discord's
+   context-menu component) was attempted and failed; documented.
+2. components.tsx layerContainer read — UPDATED: the modal-detection
+   MutationObserver is gone. UnreadMentionsBars now query
+   [class*="layerContainer_"] once (rAF retry) and write
+   --server-tree-overlay-z on <body> so the bars sit one tier below
+   Discord's top layer — modals/popouts paint over them naturally.
+3. dmrail.ts — observer narrowed to <nav>; still re-tags
+   server-tree-native-wide/server-tree-pin-hide on Discord's
+   fancy-list wrappers (category E). Tooltip suppression is now
+   pure CSS :has(); the mouseover listener is gone.
+4. widths.tsx — <style> injection, body.style cursor writes, AND the
+   style-attribute MutationObserver all REMOVED (observer dropped
+   2026-11-28 as redundant — rAF poll covers <body>, Discord's only
+   writer target). Remaining: inline --custom-*/--server-tree-* var
+   writes (Discord JS reads them) guarded by rAF poll + focus/resize
+   bursts (WIDTH-RESTORE-NOTES.txt).
+5. unread.ts      — RESOLVED via ReadStateStore/UserGuildSettingsStore.
+6. drag.ts        — RESOLVED: imperative classes only on OUR rows
+   (+body server-tree-pdragging, documented).
+7. index.tsx      — RESOLVED: no classList writes remain.
+
+=====================================================================
+OVERALL VERDICT (updated 2026-11-28)
+=====================================================================
+
+10/11 rules pass outright. Rule 3's hard violations are resolved —
+no synthetic events, no markup injection, no Discord className
+dependencies in markup. What remains is a short list of documented
+gray areas, each with a justification in TODO.txt:
+
+  - __reactProps$ handler invocation (calls real React props —
+    arguably the sanctioned escape hatch for behavior we can't
+    patch cleanly)
+  - bounded classList re-tagging of Discord's fancy-list wrappers
+    (no CSS equivalent for "ancestors up to first branching node")
+  - one MutationObserver where Discord exposes no store/patch
+    point (rail re-tag — the width-reset guard no longer needs one)
+  - inline CSS-var writes Discord's own JS requires, plus the
+    --server-tree-overlay-z derivation read from Discord's
+    layerContainer z-index
+
+If a reviewer rejects the gray areas, the remaining work is:
+widths.tsx patch-the-resetter research, a managed-stylesheet
+variant of the wrapper tagging, and a webpack hunt for Discord's
+context-menu/layer components. None are known-impossible.

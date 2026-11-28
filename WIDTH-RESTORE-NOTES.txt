@@ -1,0 +1,122 @@
+Server Tree View — sidebar width / window-restore issue notes
+================================================================
+
+Context
+-------
+Discord natively resizes its guilds nav + channel sidebar via CSS custom
+properties that it writes as INLINE STYLES on <body>:
+
+    --custom-guild-list-width          (guilds nav / our tree width)
+    --custom-guild-sidebar-width       (guilds nav + channel sidebar total)
+    --custom-app-sidebar-target-width  (same total; Discord uses it for
+                                        width transitions)
+
+On window minimize/restore, Discord re-applies its own remembered widths,
+wiping our inline values for a few frames -> visible "pop". Discord's own
+JS also READS these inline values (min window width calc, layout math), so
+whatever we do must keep the inline values correct, not just the rendered
+cascade.
+
+Current (working) approach — DO NOT remove without reading this
+---------------------------------------------------------------
+applySidebarWidths() writes:
+  1. --server-tree-width and --server-tree-sidebar-width inline on
+     <html> (our own vars; Discord never touches them. The two resize
+     handles read these, NOT Discord's vars).
+  2. The three Discord vars inline on <body> (for Discord's JS readers).
+  3. A <style id="server-tree-widths"> element in <head> pinning the
+     three Discord vars with !important (insurance so Discord's inline
+     rewrites can't change rendered widths even for one frame).
+
+Guards (startFocusGuards / stopFocusGuards) — this is the part that
+actually works and looks like "polling" but is required:
+  - rAF poll every frame while visible: if bodyWidthsDiffer(), re-apply
+    before the next paint — the wrong width is never displayed.
+  - focus / visibilitychange->visible / window resize listeners trigger
+    a 50ms x 20-tick burst of re-applies.
+  - 2026-11-28: the style-attribute MutationObserver (body/html +
+    #app-mount subtree) was REMOVED as redundant — Discord's only
+    writer targets <body>, which the rAF poll already covers, and the
+    observer fired on every style mutation in the app subtree.
+
+Failed experiments (so nobody retries them blindly)
+---------------------------------------------------
+1. !important stylesheet ONLY (no inline writes, no guards):
+   Visual pop disappeared BUT Discord's JS reads inline body.style, so
+   min-window-width broke and the outer resize handle jumped to a wrong
+   position on restore. Lesson: Discord's JS consumes the inline values;
+   pinning only the cascade starves its logic.
+
+2. !important stylesheet + inline + style-attribute observer only
+   (no timers): handle STILL jumped and min-size still wrong. Discord
+   apparently resets more than body.style on restore (likely
+   documentElement.style and/or its own component state). Event-driven
+   re-assert was too slow / missed channels.
+
+3. Pointing the outer resize handle at our own --server-tree-sidebar-width
+   var: handle still ended up wrong on restore, meaning <html> inline
+   styles also get wiped by Discord and needed the guard burst to
+   re-assert. (Kept anyway — one less dependency on Discord's namespace.)
+
+Open questions / theories for a future attempt
+----------------------------------------------
+- Discord probably keeps sidebar widths in a React/flux store and
+  re-renders sidebar components with inline width styles or transformed
+  vars on restore; the CSS vars may just be the persisted/output side.
+  A truly clean fix likely requires patching Discord's width store or
+  its resize handler (Vencexxx plain patch) rather than fighting CSS.
+- Check Discord's min-width enforcement code path: it may read
+  getComputedStyle or its own store — determines whether !important
+  stylesheet values are even visible to it.
+- The "gap" symptom = Discord's layout momentarily uses its own widths
+  while our handles/var-positioned elements stay at ours. Any fix must
+  cover BOTH the rendered cascade AND whatever Discord's JS measures.
+
+File map (current — widths moved out of index.tsx)
+---------------------------------------------------
+widths.tsx: captureDiscordChannelWidth() ~line 41, loadWidths/saveWidths
+            ~line 72-100, applySidebarWidths ~line 110, WIDTH_VARS +
+            bodyWidthsDiffer ~line 148-175, reapplyOnFocus/burstReapplyWidths/
+            startFocusGuards ~line 175-230 (rAF pre-paint poll +
+            focus/visibility/resize bursts — the style-attribute
+            MutationObserver was removed 2026-11-28 as redundant),
+            resize handles ~line 250+.
+diagnostics.ts: the width-write debug monitor (CSSStyleDeclaration/
+            CSSStyleSheet wrappers + window.serverTreeWidthDebug) moved
+            here in the 2026-11-28 refactor — widths.tsx passes it
+            WIDTH_VARS via startWidthDebug(WIDTH_VARS).
+style.css:  !important pins are now STATIC rules keyed on --server-tree-*
+            (no injected <style> element anymore); resize handles use
+            --server-tree-width / --server-tree-sidebar-width (both on
+            <body> — moved from <html> after Discord was found wiping
+            its style attribute).
+
+=== 2026-11-28: ROOT CAUSE FOUND — <html> style attribute wipes ===
+
+Symptom: navbar jumped to Discord defaults (280/520/240) for ~70-140ms
+on minimize/maximize/focus, then snapped back.
+
+Mechanism (confirmed via rAF getBoundingClientRect watcher + wrapped
+CSS write APIs):
+- Discord periodically rewrites the ENTIRE <html> style attribute via
+  setAttribute("style", "font-size:100%; --saturation-factor:1; ...").
+- Our --server-tree-width / --server-tree-sidebar-width lived inline on
+  <html> -> wiped -> the body !important rules fell back to
+  var(--server-tree-width, 280px) / (…, 520px) -> layout collapsed to
+  defaults.
+- Body's inline --custom-* values stayed "correct", so widthVarsDiffer
+  saw no mismatch; only the 50ms burst re-asserted <html> vars -> the
+  visible jump.
+- Discord writes NOTHING to the --custom-* vars during these events
+  (verified: zero Discord-originated setProperty/cssText/setAttribute
+  on body). Its own JS only manages --custom-guild-sidebar-width via
+  Nu() in module 253127 (channel-sidebar resizer) — unrelated.
+
+Fix applied:
+- --server-tree-* moved from documentElement.style to body.style.
+  Discord only ever ADDS properties to <body> via setProperty (never
+  wipes the attribute), so they survive.
+- WIDTH_VARS/widthVarsDiffer now cover all five vars;
+  bodyWidthsDiffer() treats absent vars on <body> as mismatch (catches
+  full-attribute wipes); the rAF poll + focus/resize bursts use it.
+- index.tsx stop() removes both --server-tree-* from <body>.

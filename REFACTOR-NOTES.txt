@@ -1,0 +1,258 @@
+Server Tree View — Refactor / Restructure Analysis
+====================================================
+Date: 2026-11-28
+STATUS: IMPLEMENTED same day — tree/ split done, diagnostics.ts
+created (rail probes + width debug), dmrail.ts 451→146,
+widths.tsx 522→344, components.tsx deleted. See AGENTS.md for the
+new layout. The analysis below is kept for the reasoning.
+Scope: high-level structural review only — NO changes made yet.
+Codebase: 16 source files, ~4,200 LOC TS/TSX + 1,124 lines CSS + docs.
+
+
+CURRENT STATE
+-------------
+
+Flat layout (all files at plugin root):
+
+  index.tsx        174   plugin def, start/stop, activateServerTreeHome
+  components.tsx   942   ALL React: metrics, TreeFolder/TreeGuild/TreeNode,
+                         UnreadMentionsBars, RailCloneButton, ServerTree
+  state.ts         481   tree model, DataStore persistence, CRUD,
+                         native-folder import/reconcile
+  widths.tsx       522   width vars, persistence, guards, rAF poll,
+                         ~170 lines of debug instrumentation, 2 resize handles
+  dmrail.ts        451   rail re-tagging + pin check (~170 LOC runtime)
+                         + ~285 LOC diagnostics probes
+  drag.ts          402   pointer drag, drop indicator, autoscroll
+  scroll.ts        391   scroll math, mention targeting, nav scroll restore
+  discordDom.tsx   262   DOM helpers, hidden native rows, react-prop invoke
+  patchcheck.ts    129   patch health check (manual)
+  patches.ts       112   all Discord patches (single source of truth)
+  expand.ts         89   expanded-folder state + ExpandStore
+  unread.ts         89   mention/unread helpers
+  resetFolders.tsx  76   settings reset button + modal
+  settings.ts       29   settings def
+  types.ts          33   shared types
+  style.css       1124   all styles, sectioned by comment banners
+
+Dependency graph is clean and acyclic (documented in AGENTS.md).
+state.ts is the bottom; components.tsx is the top of the React layer.
+
+
+FINDINGS
+--------
+
+1. components.tsx is the only real "god file" (942 lines)
+---------------------------------------------------------
+It holds five distinct concerns under section banners:
+
+  a) Spacing metrics (~75 lines): TreeMetrics interface,
+     ICON_METRICS/TEXT_METRICS, treeMetrics(), folderPadLeft(),
+     guildPadLeft(), childGuideX()
+  b) TreeFolder (~230 lines): rename state, folder context menu,
+     expand/collapse, unread dot + mention badge, drag handlers
+  c) TreeGuild (~125 lines): selection, mention badge, unread dot,
+     context menu, drag handlers
+  d) TreeNode router (~20 lines)
+  e) UnreadMentionsBars (~250 lines): portal, rAF recompute, scroll/
+     resize/observer subscriptions, overlay-z derivation
+  f) RailCloneButton (~70 lines) + ServerTree/Container/render (~100)
+
+Options, in increasing order of churn:
+
+  LIGHT  — extract only the metrics block into metrics.ts (or
+           tree/metrics.ts). ~75 lines, zero risk, makes the tuned
+           numbers easier to find. The metrics are already the most
+           "config-like" thing in the file.
+
+  MEDIUM — split into a tree/ folder:
+             tree/metrics.ts        metrics + pad/guide math
+             tree/TreeFolder.tsx    folder row + context menu
+             tree/TreeGuild.tsx     guild row
+             tree/TreeNode.tsx      router
+             tree/UnreadBars.tsx    UnreadMentionsBars
+             tree/RailClone.tsx     RailCloneButton
+             tree/ServerTree.tsx    ServerTree + renderServerTree
+           index.tsx keeps renderServerTree import (path changes to
+           ./tree/ServerTree). style.css import moves to ServerTree.tsx
+           or stays via a barrel.
+           Risk: LOW — pure move, no logic changes. Main cost is
+           updating ~15 import sites and the AGENTS.md file table.
+
+  HEAVY  — also split TreeFolder's context menu into its own
+           component/file and the rename-input logic into a hook.
+           Probably overkill; the menu is ~50 lines and cohesive.
+
+Recommendation: MEDIUM split is worth it. 942 lines is past the point
+where section banners substitute for files, and each component already
+has a clean prop interface (id/depth in, nothing out). The metrics
+extraction alone is worth doing even if the rest is skipped.
+
+
+2. widths.tsx mixes four concerns (522 lines)
+--------------------------------------------
+  a) Width state + DataStore persistence + Discord var application
+     (~150 lines: captureDiscordChannelWidth, load/save, apply,
+     setters, WIDTH_VARS/bodyWidthsDiffer)
+  b) Guards: focus/visibility/resize bursts + rAF pre-paint poll
+     (~60 lines)
+  c) Debug instrumentation: installWidthDebug/dumpWidthDebug/
+     startWidthDebug (~170 lines) — wraps CSSStyleDeclaration/
+     CSSStyleSheet APIs to trace who writes width vars. This exists
+     to diagnose Discord's width resets; the root cause is FOUND
+     (WIDTH-RESTORE-NOTES.txt) but the tool is the only way to
+     investigate future regressions.
+  d) Two resize-handle components (~90 lines)
+
+Options:
+  - Split debug into widthDebug.ts (~170 lines out, gated behind
+    isDebugEnabled already). widths.tsx drops to ~350.
+  - Split handles into widths/handles.tsx or keep — they're small
+    and only imported by components.tsx + index.tsx.
+  - The state/guards split is NOT worth it — applySidebarWidths and
+    the guards are tightly coupled by design (the notes explain why
+    every layer exists; separating them invites "simplification").
+
+Recommendation: extract the debug block only. It's the single
+largest dead-weight section and already isolated by function
+boundaries. Keep everything else together — WIDTH-RESTORE-NOTES.txt
+explicitly warns against restructuring this file's defenses.
+
+
+3. dmrail.ts: diagnostics are ~63% of the file (451 lines)
+---------------------------------------------------------
+Runtime code is only ~170 lines: widenPatchedRailRows, cleanup,
+observer, schedule, pin-layout check. The rest is the probe suite
+(PROBE_STRINGS, FIBER_KEYWORDS, ANCHOR_STRINGS, probeGuildsnavModules,
+probeDmRowFibers, dumpSource, describeExport, getFiberOf, RAIL_ROW_SEEDS).
+
+The probes are permanent diagnostics (documented in PATCHMAP.txt for
+post-update patch rediscovery) but have zero coupling to the runtime
+code — they only need DM_LIST_ID and isDebugEnabled.
+
+Recommendation: move probes to diagnostics.ts (or railDiagnostics.ts).
+dmrail.ts becomes a focused ~170-line module. Same for the ~170-line
+debug block in widths.tsx — two clean extractions, both already
+isDebugEnabled-gated.
+
+
+4. Hand-rolled store pattern duplicated 3x
+------------------------------------------
+DragStore (drag.ts), ExpandStore (expand.ts), TreeStore (state.ts)
+each implement the same ~10-line shape:
+
+    _listeners: Set<() => void>
+    addReactChangeListener / removeReactChangeListener / emitChange
+
+A tiny createListenerStore() helper (stores.ts, ~20 lines) would
+dedupe this. LOW priority — it's 30 lines total and each store is
+already trivial. Do it only if a 4th store appears.
+
+
+5. state.ts could split, but probably shouldn't (481 lines)
+----------------------------------------------------------
+Natural seams exist: tree model + CRUD, DataStore persistence
+(loadTree/saveTree), native-folder import/reconcile
+(importNativeFolders/reconcileGuildNodes), path queries.
+
+Counter-argument: state.ts IS the domain model — keeping it in one
+file is what makes the "bottom of the food chain" rule legible.
+Every other module imports from it; splitting multiplies import
+sites for marginal gain. The file is dense but each function is
+small and well-commented.
+
+Recommendation: leave as one file. If it ever doubles, revisit.
+
+
+6. Duplicated Discord literals across files
+-------------------------------------------
+"guildsnav___create-join-button" and "guildsnav___guild-discover-button"
+appear in BOTH components.tsx (RailCloneButton itemIds) and
+dmrail.ts (RAIL_ROW_SEEDS selectors). DM_LIST_ID is already shared
+via discordDom.tsx — the rail item ids could join it there
+(e.g. export const RAIL_ITEM_IDS = {...}).
+
+Also "guildsnav" and "guild-list-unread-dms" literals appear in
+patches.ts find strings, dmrail selectors, discordDom scope queries,
+and scroll/state DOM queries — unavoidable (they're Discord's
+contracts), but centralizing the JS-side ones in discordDom.tsx
+would give PATCHMAP rediscovery a single grep target. The patch
+strings must stay literal (they're matched against module source).
+
+Recommendation: cheap win — export the two rail item ids from
+discordDom.tsx and import in components.tsx + dmrail.ts.
+
+
+7. Folder layout: flat vs. subdirectories
+-----------------------------------------
+Equicord userplugins are flat by convention, but esbuild resolves
+relative imports fine — subfolders work (only index.tsx must stay at
+root for plugin discovery). If the components.tsx split happens,
+two layouts are possible:
+
+  FLAT (minimal churn):
+    metrics.ts, TreeFolder.tsx, TreeGuild.tsx, TreeNode.tsx,
+    UnreadBars.tsx, RailClone.tsx, ServerTree.tsx, diagnostics.ts,
+    widthDebug.ts — all at root alongside existing files.
+    ~25 files at root. Simple, matches convention, import paths
+    stay "./x".
+
+  FOLDERED (more organized):
+    tree/       components + metrics
+    discord/    discordDom, patches, patchcheck
+    rail/       dmrail + diagnostics
+    layout/     widths + widthDebug + handles
+    root: index, state, expand, unread, scroll, drag, settings,
+          resetFolders, types, style.css
+    ~5 root files + 4 folders. Cleaner mental model but every
+    import gains a directory level and AGENTS.md needs a rewrite.
+
+Recommendation: FLAT. The codebase is ~5k LOC — folder ceremony
+costs more than it saves at this size, and flat keeps the
+"everything greppable at root" property that made the PATCHMAP
+workflow fast. Revisit only if the plugin doubles again.
+
+
+8. Things deliberately NOT to restructure
+-----------------------------------------
+  - patches.ts + patchcheck.ts: already optimal — single source of
+    truth is a hard requirement for the update workflow.
+  - discordDom.tsx: it's THE escape-hatch module; keeping all
+    __reactProps$/DOM-contract code in one file is a feature.
+  - The widths guard stack: WIDTH-RESTORE-NOTES.txt documents three
+    failed "cleaner" approaches. Do not split apply/guards/poll
+    apart — they only work as a layered whole.
+  - dmrail.ts runtime code: stays with the observer; it's small.
+  - style.css: already sectioned; splitting CSS per component adds
+    import-order complexity for zero gain at 1.1k lines.
+  - Dependency graph: any restructure must preserve acyclicity —
+    state.ts imports nothing local upward; components never get
+    imported by lower layers.
+
+
+PRIORITY RANKING (effort vs. value)
+-----------------------------------
+
+  1. Extract metrics from components.tsx        trivial, high value
+  2. Move dmrail probes → diagnostics.ts        easy, high value
+  3. Move widths debug block → widthDebug.ts     easy, medium value
+  4. Split components.tsx into tree components  medium, high value
+  5. Share rail item-id constants                trivial, low value
+  6. createListenerStore dedup                   trivial, low value
+  7. Folder reorganization                      costly, low value — skip
+  8. state.ts split                              costly, low value — skip
+
+
+OPEN QUESTIONS FOR REVIEW
+-------------------------
+
+  - Is components.tsx at 942 lines actually hurting? It has clear
+    banners and each component is self-contained — the split is
+    organizational, not correctness-driven.
+  - Keep widthDebug.ts? It's ~170 lines that only matter when a
+    Discord update breaks widths. Deleting it loses the investigation
+    tool; keeping it costs nothing at runtime (isDebugEnabled-gated).
+    Lean: keep, extracted to its own file.
+  - Does Equicord's plugin loader/place have conventions about file
+    count or subfolders for userplugins? Flat extraction is safe
+    regardless; foldered layout should be verified before adopting.
